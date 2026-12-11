@@ -1,6 +1,6 @@
 # Climate the need of the Hour
 
-## TerraHour: the design DNA to borrow
+## TerraHour: the design to borrow/inspire 
 
 TerraHour is not a climate site: it is an open-source world clock by Alessio Coci (MIT licence, first released October 2026) whose craft comes from restraint. It draws the world as a dot-matrix (braille in the terminal), shades the night side live, and gives every city a 24-hour bar. A [browser port](https://github.com/itrus/terrahour) adds the sun and moon drawn where each is overhead, all in one offline HTML file with no build step.
 
