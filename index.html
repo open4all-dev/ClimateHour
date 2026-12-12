@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Climate Hour — a clock for the climate</title>
+    <meta name="description" content="Remaining carbon budget counting down live, a dot-matrix Earth by warming level, and honest country cards. Offline, no accounts." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%231b0c41'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23f98e09'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <div>
+          <h1 data-i18n="appTitle">Climate Hour</h1>
+          <p data-i18n="tagline" class="tagline">A clock for the climate — how much time, where it hurts, why there.</p>
+        </div>
+      </div>
+      <nav class="top-actions" aria-label="Views">
+        <label class="lang-wrap">
+          <span class="sr-only">Language</span>
+          <select id="langSelect" aria-label="Language">
+            <option value="en">EN</option>
+            <option value="es">ES</option>
+            <option value="fr">FR</option>
+          </select>
+        </label>
+        <button id="nightToggle" class="chip-btn" aria-pressed="false" data-i18n="nightShade">Night shading</button>
+        <button id="compareToggle" class="chip-btn" aria-pressed="false" data-i18n="compare">Compare</button>
+        <button id="tableBtn" class="chip-btn" data-i18n="table">Table view</button>
+        <button id="teachBtn" class="chip-btn" data-i18n="teach">Teach</button>
+        <button id="methodsBtn" class="chip-btn" data-i18n="methods">Methods &amp; sources</button>
+        <button id="ambientBtn" class="chip-btn accent" data-i18n="ambient">Ambient</button>
+      </nav>
+    </header>
+
+    <main id="layout" class="layout">
+      <!-- LEFT: clock + meter -->
+      <section class="panel clock-panel" aria-labelledby="clockHeading">
+        <h2 id="clockHeading" data-i18n="q1">How much time is left?</h2>
+
+        <div class="clock-block">
+          <div class="clock-label" data-i18n="carbonBudget">Remaining carbon budget for 1.5 °C</div>
+          <div class="clock-number"><span id="budgetGt" class="mono">—</span> <span class="unit">GtCO₂</span></div>
+          <div class="clock-sub"><span id="budgetTonnes" class="mono">—</span> <span data-i18n="gtLeft">GtCO₂ left</span> · <span id="yearsLeft" class="mono">—</span> <span data-i18n="yearsLeft">years left at current emissions</span></div>
+          <div class="tick-rate"><span id="tickRate" class="mono">—</span> <span data-i18n="perSecond">tCO₂ per second</span> <span id="rateBreakdown" class="dim"></span></div>
+
+          <div class="seg-row">
+            <span data-i18n="likelihood">Chance of staying under 1.5 °C</span>
+            <div class="segmented" role="radiogroup" aria-label="Likelihood" id="likelihoodSeg">
+              <button data-like="50" role="radio" aria-checked="true" class="seg active">50%</button>
+              <button data-like="67" role="radio" aria-checked="false" class="seg">67%</button>
+              <button data-like="83" role="radio" aria-checked="false" class="seg">83%</button>
+            </div>
+          </div>
+          <div class="seg-row">
+            <span>Budget source</span>
+            <div class="segmented" role="radiogroup" aria-label="Budget source" id="budgetSourceSeg"></div>
+          </div>
+          <div class="as-of"><span data-i18n="budgetAsOf">Budget as of</span> <span id="budgetAsOf" class="mono">—</span> · <span id="budgetNote" class="dim"></span></div>
+          <div id="budgetSourceChip"></div>
+
+          <div class="budget-bar" role="img" aria-label="Share of budget remaining">
+            <div id="budgetBarFill"></div>
+          </div>
+        </div>
+
+        <div class="meter-block">
+          <h3 data-i18n="warmingMeter">Warming so far</h3>
+          <p class="dim small">Baselines printed under each needle. A month or a day above 1.5 °C is not “passing 1.5” — the Paris limit is a ~20-year average.</p>
+          <div id="meterNeedles"></div>
+          <div class="meter-scale"><span>0.0 °C</span><span class="tick15">1.5 °C — Paris limit (long-term)</span><span>2.0 °C</span></div>
+          <div id="meterSourceChip"></div>
+        </div>
+
+        <div class="mini-gauges">
+          <div class="gauge-card">
+            <div class="gauge-title" data-i18n="seaLevel">Sea level above 1993</div>
+            <div class="porthole"><div id="seaFill"></div><span id="seaMm" class="mono">—</span></div>
+            <div id="seaNote" class="dim small"></div>
+          </div>
+          <div class="gauge-card">
+            <div class="gauge-title">CO₂ concentration</div>
+            <div class="gauge-big mono"><span id="co2Ppm">—</span> <span class="unit">ppm</span></div>
+            <div id="co2Note" class="dim small"></div>
+          </div>
+        </div>
+
+        <details class="chart-details" open>
+          <summary data-i18n="keeling">CO₂ in the air (Mauna Loa)</summary>
+          <canvas id="keelingCanvas" height="110" aria-label="Keeling curve: rising CO2 from 1958 to today against the 280 ppm pre-industrial line"></canvas>
+          <div id="keelingSourceChip"></div>
+        </details>
+        <details class="chart-details" open>
+          <summary data-i18n="stripes">Warming stripes (each bar = one year)</summary>
+          <canvas id="stripesCanvas" height="54" aria-label="Warming stripes ribbon"></canvas>
+          <div id="stripesNote" class="dim small"></div>
+        </details>
+      </section>
+
+      <!-- CENTER: map -->
+      <section class="map-panel" aria-labelledby="mapHeading">
+        <div class="map-head">
+          <div>
+            <h2 id="mapHeading" data-i18n="q2">Where will it hurt?</h2>
+            <p id="layerMeasures" class="dim small"></p>
+          </div>
+          <div class="map-tools">
+            <label class="search-wrap">
+              <span class="sr-only" data-i18n="searchCountry">Search a country</span>
+              <input id="countrySearch" list="countryList" data-i18n-ph="searchCountry" placeholder="Search a country…" autocomplete="off" />
+              <datalist id="countryList"></datalist>
+            </label>
+            <button id="teachBtn2" class="chip-btn">Teach</button>
+          </div>
+        </div>
+        <div id="layerTabs" class="layer-tabs" role="tablist" aria-label="Map layer"></div>
+        <div id="mapWrap" class="map-wrap">
+          <canvas id="dotCanvas" tabindex="0" role="application"
+            aria-label="Dot-matrix world map. Hover or tap a dot for its country. A sortable table view of the same data is available from the Table button."></canvas>
+          <div id="tip" class="tooltip" hidden></div>
+          <div id="mapLoading" class="map-loading">Loading Earth…</div>
+        </div>
+        <div class="legend-row">
+          <span id="legendMin"></span>
+          <div id="legendBar" class="legend-bar" role="img" aria-label="Colour scale"></div>
+          <span id="legendMid"></span>
+          <span id="legendMax"></span>
+          <span class="nodata-key"><span class="nodata-sw" aria-hidden="true"></span> <span data-i18n="noData">No data</span></span>
+        </div>
+        <p class="dim small justice" data-i18n="justiceHint"></p>
+
+        <div class="slider-block">
+          <div class="slider-head">
+            <span><span data-i18n="warmingLevel">Warming level</span>: <strong id="levelLabel" class="mono">2.7 °C</strong></span>
+            <span id="levelNote" class="dim small"></span>
+            <span id="heatGlobal" class="heat-global mono"></span>
+          </div>
+          <div class="snap-row" role="radiogroup" aria-label="Warming level" id="levelSeg"></div>
+          <input id="levelRange" type="range" min="0" max="4" step="1" value="3" aria-label="Warming level slider (snaps to 1.2 today, 1.5, 2.0, 2.7 current policies, 3.0)" />
+          <div class="slider-marks"><span>1.2 today</span><span>1.5</span><span>2.0</span><span class="cat-mark">2.7 — current policies</span><span>3.0</span></div>
+        </div>
+      </section>
+
+      <!-- RIGHT: country card -->
+      <aside id="countryCard" class="panel country-card" hidden aria-labelledby="cardTitle">
+        <div class="card-head">
+          <h2 id="cardTitle">Country</h2>
+          <button id="cardClose" class="icon-btn" aria-label="Close country card">×</button>
+        </div>
+        <div id="cardBody"></div>
+        <div id="compareBlock" hidden>
+          <label>Compare with
+            <select id="compareSelect"></select>
+          </label>
+          <div id="compareBody"></div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Drawers -->
+    <div id="tableDrawer" class="drawer" hidden role="dialog" aria-labelledby="tableTitle">
+      <div class="drawer-head"><h2 id="tableTitle" data-i18n="table">Table view</h2><button class="icon-btn" data-close aria-label="Close">×</button></div>
+      <p class="dim small">Sortable table of the active layer — the screen-reader and classroom view of the map. “No data” is shown, never silently zero.</p>
+      <label>Filter <input id="tableFilter" type="search" placeholder="Country or ISO…" /></label>
+      <div class="table-scroll"><table id="dataTable"></table></div>
+    </div>
+
+    <div id="teachDrawer" class="drawer" hidden role="dialog" aria-labelledby="teachTitle">
+      <div class="drawer-head"><h2 id="teachTitle">Teach — <span id="teachLayerName"></span></h2><button class="icon-btn" data-close aria-label="Close">×</button></div>
+      <div id="teachBody"></div>
+    </div>
+
+    <div id="methodsDrawer" class="drawer" hidden role="dialog" aria-labelledby="methodsTitle">
+      <div class="drawer-head"><h2 id="methodsTitle" data-i18n="methods">Methods &amp; sources</h2><button class="icon-btn" data-close aria-label="Close">×</button></div>
+      <div id="methodsBody"></div>
+    </div>
+
+    <!-- Ambient -->
+    <div id="ambient" class="ambient" hidden role="dialog" aria-label="Ambient mode">
+      <div class="ambient-clock">
+        <div class="ambient-label" data-i18n="carbonBudget">Remaining carbon budget for 1.5 °C</div>
+        <div class="ambient-number mono"><span id="ambientGt">—</span> <span class="unit">GtCO₂</span></div>
+        <div class="ambient-sub"><span id="ambientYears" class="mono">—</span> <span data-i18n="yearsLeft">years left</span> · <span id="ambientLayer"></span></div>
+      </div>
+      <canvas id="ambientCanvas" aria-hidden="true"></canvas>
+      <button id="ambientExit" class="chip-btn accent" data-i18n="exitAmbient">Exit ambient</button>
+    </div>
+
+    <footer class="footer">
+      <span id="footerData"></span>
+      <span class="dim"> · Offline data snapshot, regenerated by <code>pipeline/build_data.py</code>. Pattern-model layers are labelled as such everywhere they appear.</span>
+    </footer>
+
+    <div id="srLive" class="sr-only" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
