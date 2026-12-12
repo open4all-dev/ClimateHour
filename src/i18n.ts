@@ -38,6 +38,11 @@ const en = {
   allSources: "Sources",
   close: "Close",
   card: "Country card",
+  chapTime: "Time",
+  chapWhere: "Where",
+  chapWho: "Who",
+  chapJustice: "Justice",
+  tapCountry: "Tap a country.",
 };
 
 export type Dict = typeof en;
@@ -80,6 +85,11 @@ const es: Dict = {
   allSources: "Fuentes",
   close: "Cerrar",
   card: "Ficha del país",
+  chapTime: "Tiempo",
+  chapWhere: "Dónde",
+  chapWho: "Quién",
+  chapJustice: "Justicia",
+  tapCountry: "Toca un país.",
 };
 
 const fr: Dict = {
@@ -120,6 +130,11 @@ const fr: Dict = {
   allSources: "Sources",
   close: "Fermer",
   card: "Fiche pays",
+  chapTime: "Temps",
+  chapWhere: "Où",
+  chapWho: "Qui",
+  chapJustice: "Justice",
+  tapCountry: "Touchez un pays.",
 };
 
 export const DICTS: Record<Lang, Dict> = { en, es, fr };

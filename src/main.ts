@@ -6,34 +6,31 @@ import { drawKeeling, drawStripes } from "./charts";
 import { remainingGt, tonnesPerSecond, yearsLeft, formatGt } from "./budget";
 import { cssGradient } from "./colors";
 import { DICTS, type Lang } from "./i18n";
+import { CHAPTERS, caption as storyCaption, countryStory, justiceCounterpart, harmLayer, exhaustionYear, chapterById, type ChapterId } from "./story";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/**
+ * One thread, one stage. Every widget reads/writes this single state:
+ * likelihood ─► clock · warming level ─► meter+maps+sheet+caption ·
+ * chapter ─► suggested lens · country ─► map highlight+sheet+counterpart.
+ */
 interface State {
+  chapter: ChapterId;
   layer: LayerId;
   level: WarmingLevel;
   likelihood: "50" | "67" | "83";
   budgetSource: string;
   night: boolean;
-  compare: boolean;
-  compareIdx: number;
-  selected: number; // country idx
+  selected: number;
   lang: Lang;
   ambient: boolean;
+  justiced: boolean;
 }
-
 const state: State = {
-  layer: "cri",
-  level: 2.7,
-  likelihood: "50",
-  budgetSource: "IGCC",
-  night: false,
-  compare: false,
-  compareIdx: -1,
-  selected: -1,
-  lang: "en",
-  ambient: false,
+  chapter: "time", layer: "heat", level: 1.5, likelihood: "50", budgetSource: "IGCC",
+  night: false, selected: -1, lang: "en", ambient: false, justiced: false,
 };
 
 let indicators: Indicators;
@@ -41,39 +38,38 @@ let countries: Country[] = [];
 let dots: DotsData;
 let manifest: Manifest | null = null;
 let dotMap: DotMap | null = null;
+let justiceMap: DotMap | null = null;
 let ambientMap: DotMap | null = null;
 let hoverDot = -1;
 let ambientTimer: number | undefined;
 let ambientRaf = 0;
+let ambientLayerIdx = 0;
+let chartsDrawn = false;
+let currentYears = 0;
+let currentRemaining = 0;
 
 const t = () => DICTS[state.lang];
+const selectedCountry = (): Country | null => (state.selected >= 0 ? countries[state.selected]! : null);
 
-function applyI18n() {
-  document.documentElement.lang = state.lang;
-  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
-    const key = el.dataset.i18n as keyof typeof DICTS.en;
-    if (DICTS[state.lang][key]) el.textContent = DICTS[state.lang][key];
-  });
-  document.querySelectorAll<HTMLInputElement>("[data-i18n-ph]").forEach((el) => {
-    const key = el.dataset.i18nPh as keyof typeof DICTS.en;
-    if (DICTS[state.lang][key]) el.placeholder = DICTS[state.lang][key];
-  });
+/** Every state change funnels through here — the interconnectedness, in code. */
+function refresh() {
+  tickClock();
+  renderMeter();
+  renderCaption();
+  renderLayerRail();
+  renderLevelControls();
+  renderSheet();
+  drawMaps();
 }
 
-function sourceChip(sourceKey: string, label?: string): string {
+function sourceChip(sourceKey: string, label = "ⓘ"): string {
   const s: SourceInfo | undefined = indicators.sources[sourceKey];
   if (!s) return "";
-  const title = `${s.dataset} — ${s.version ?? ""} · Licence: ${s.licence} · Accessed ${s.dateAccessed}${s.doi ? ` · DOI ${s.doi}` : ""}`;
-  return `<a class="source-chip" href="${s.url}" target="_blank" rel="noopener" title="${title.replace(/"/g, "&quot;")}">ⓘ ${label ?? s.dataset}</a>`;
+  const title = `${s.dataset} — ${s.version ?? ""} · ${s.licence} · accessed ${s.dateAccessed}${s.doi ? ` · DOI ${s.doi}` : ""}`;
+  return `<a class="source-chip" href="${s.url}" target="_blank" rel="noopener" title="${title.replace(/"/g, "&quot;")}">${label}</a>`;
 }
 
-function sourceChipEl(sourceKey: string, label?: string): HTMLElement {
-  const wrap = document.createElement("div");
-  wrap.innerHTML = sourceChip(sourceKey, label);
-  return wrap.firstElementChild as HTMLElement;
-}
-
-// --------------------------------------------------------------- clock
+// ---------------------------------------------------------------- clock
 function tickClock() {
   const src = indicators.carbonBudgets[state.budgetSource];
   if (!src) return;
@@ -81,19 +77,21 @@ function tickClock() {
   const rate = indicators.emissionsGtCo2PerYear.total;
   const rem = remainingGt(budget, src.asOf, rate);
   const yrs = yearsLeft(rem, rate);
-  const e = $("budgetGt");
-  e.textContent = formatGt(Math.max(0, rem));
-  $("budgetTonnes").textContent = formatGt(Math.max(0, rem));
-  $("yearsLeft").textContent = yrs >= 0 ? yrs.toFixed(1) : "0.0";
+  currentYears = yrs; currentRemaining = rem;
+  const txt = formatGt(Math.max(0, rem));
+  $("budgetGt").textContent = txt;
+  $("miniGt").textContent = txt;
+  $("yearsLeftVal").textContent = yrs >= 0 ? yrs.toFixed(1) : "0.0";
+  $("miniYears").textContent = yrs >= 0 ? yrs.toFixed(1) : "0.0";
   $("tickRate").textContent = Math.round(tonnesPerSecond(rate)).toLocaleString("en-GB");
-  $("budgetAsOf").textContent = src.asOf;
-  $("budgetNote").textContent = src.note;
-  const pct = Math.max(0, Math.min(100, (rem / budget) * 100));
-  ($("budgetBarFill") as HTMLElement).style.width = pct.toFixed(1) + "%";
+  $("exhaustion").textContent = String(exhaustionYear(new Date(), yrs));
+  $("budgetAsOf").textContent = `as of ${src.asOf}`;
+  ($("budgetBarFill") as HTMLElement).style.width = Math.max(0, Math.min(100, (rem / budget) * 100)).toFixed(1) + "%";
   const ag = document.getElementById("ambientGt");
-  if (ag) ag.textContent = formatGt(Math.max(0, rem));
+  if (ag) ag.textContent = txt;
   const ay = document.getElementById("ambientYears");
   if (ay) ay.textContent = yrs >= 0 ? yrs.toFixed(1) : "0.0";
+  renderCaption();
 }
 
 function renderBudgetControls() {
@@ -106,81 +104,103 @@ function renderBudgetControls() {
     btn.textContent = b.label.split(" (")[0]!;
     btn.setAttribute("role", "radio");
     btn.setAttribute("aria-checked", String(key === state.budgetSource));
-    btn.addEventListener("click", () => {
-      state.budgetSource = key;
-      renderBudgetControls();
-      tickClock();
-    });
+    btn.addEventListener("click", () => { state.budgetSource = key; renderBudgetControls(); refresh(); });
     seg.appendChild(btn);
   }
-  const chipWrap = $("budgetSourceChip");
-  chipWrap.innerHTML = "";
-  chipWrap.appendChild(sourceChipEl(state.budgetSource === "GCB" ? "carbonBudgetGCB" : "carbonBudgetIGCC", "Source"));
+  $("clockSource").innerHTML = sourceChip(state.budgetSource === "GCB" ? "carbonBudgetGCB" : "carbonBudgetIGCC");
 }
 
-// --------------------------------------------------------------- meter
-function needle(label: string, value: number, baseline: string, ghost = false): string {
+// ---------------------------------------------------------------- meter (compact: numbers + one baseline line)
+function needle(label: string, value: number, ghost = false): string {
   const pct = Math.min(100, Math.max(0, (value / 2.5) * 100));
   return `<div class="needle-row">
     <div class="needle-head"><span>${label}</span><span class="mono">${value.toFixed(2)} °C</span></div>
     <div class="needle-track"><div class="needle-marker${ghost ? " ghost" : ""}" style="left:calc(${pct}% - 1px)"></div></div>
-    <div class="needle-base">vs ${baseline}</div>
   </div>`;
 }
-
 function renderMeter() {
   const tp = indicators.temperatures;
   const dict = t();
   $("meterNeedles").innerHTML =
-    needle(`${dict.monthly} — ${tp.monthly.label}`, tp.monthly.vs1850_1900, tp.monthly.baseline) +
-    (tp.monthly.vs1991_2020 != null
-      ? `<div class="needle-base" style="margin:-0.35rem 0 0.3rem">Same month vs 1991–2020: +${tp.monthly.vs1991_2020.toFixed(2)} °C (two baselines, printed — rule 1)</div>`
-      : "") +
-    needle(`${dict.last12} — long-term`, tp.last12Months.vs1850_1900, tp.last12Months.baseline) +
-    needle(dict.humanInduced, tp.humanInduced.value, tp.humanInduced.baseline) +
-    needle(`${dict.dailyGhost} — ${tp.dailyPreliminary.label}`, tp.dailyPreliminary.value, tp.dailyPreliminary.baseline, true);
-  const chipWrap = $("meterSourceChip");
-  chipWrap.innerHTML = "";
-  chipWrap.appendChild(sourceChipEl("temperatureMonthly", "Copernicus monthly"));
-  chipWrap.appendChild(document.createTextNode(" "));
-  chipWrap.appendChild(sourceChipEl("temperatureDaily", "Daily: preliminary, dotted"));
-}
-
-function renderGauges() {
-  const sl = indicators.seaLevel;
-  const mm = sl.mmAbove1993;
-  ($("seaFill") as HTMLElement).style.height = Math.min(100, (mm / 160) * 100) + "%";
-  $("seaMm").textContent = `${Math.round(mm)} mm`;
-  $("seaNote").textContent = `${sl.label} · ${sl.rateMmPerYear} mm/yr long-term. 2025: +${sl.rise2025Mm} mm (La Niña).`;
+    needle(dict.monthly, tp.monthly.vs1850_1900) +
+    needle(dict.last12, tp.last12Months.vs1850_1900) +
+    needle(dict.humanInduced, tp.humanInduced.value) +
+    needle(dict.dailyGhost, tp.dailyPreliminary.value, true) +
+    `<div class="needle-base">vs 1850–1900 · 1.5 °C = Paris (long-term)${tp.monthly.vs1991_2020 != null ? ` · month vs 1991–2020: +${tp.monthly.vs1991_2020.toFixed(2)}` : ""} ${sourceChip("temperatureMonthly")}</div>`;
+  $("seaMm").textContent = `${Math.round(indicators.seaLevel.mmAbove1993)} mm`;
+  $("seaMm").title = `${indicators.seaLevel.label} · ${indicators.seaLevel.rateMmPerYear} mm/yr`;
   $("co2Ppm").textContent = indicators.co2LatestPpm.value.toFixed(1);
-  $("co2Note").textContent =
-    `${indicators.co2LatestPpm.label}${indicators.co2Forecast2026Ppm ? ` · 2026 forecast ${indicators.co2Forecast2026Ppm.value} ppm (${indicators.co2Forecast2026Ppm.status})` : ""}`;
-  const em = indicators.emissionsGtCo2PerYear;
-  $("rateBreakdown").textContent = `(${em.fossilAndCement} fossil+cement ${em.status} + ${em.landUse} land use)`;
-  $("stripesNote").textContent = `Baseline: ${indicators.warmingStripes.baseline} · status: ${indicators.warmingStripes.status}`;
+  $("co2Ppm").title = indicators.co2LatestPpm.label;
 }
 
-// --------------------------------------------------------------- map layers & slider
-function renderLayerTabs() {
-  const wrap = $("layerTabs");
+// ---------------------------------------------------------------- chapters & caption
+function renderChapterRail() {
+  const rail = $("chapterRail");
+  rail.innerHTML = "";
+  const labels: Record<ChapterId, string> = { time: t().chapTime, where: t().chapWhere, who: t().chapWho, justice: t().chapJustice };
+  for (const ch of CHAPTERS) {
+    const b = document.createElement("button");
+    b.className = "chapter-btn";
+    b.setAttribute("aria-current", state.chapter === ch.id ? "step" : "false");
+    b.innerHTML = `<span class="dot">${ch.n}</span><span class="ch-label">${labels[ch.id]}</span>`;
+    b.title = ch.line;
+    b.addEventListener("click", () => goChapter(ch.id));
+    rail.appendChild(b);
+  }
+}
+
+function renderCaption() {
+  const el = $("caption");
+  if (!el) return;
+  el.textContent = storyCaption(
+    { chapter: state.chapter, level: state.level, layer: state.justiced ? harmLayer(state.layer) : state.layer, yearsLeft: currentYears, remainingGt: currentRemaining, selected: selectedCountry() },
+    countries
+  );
+}
+
+function goChapter(id: ChapterId) {
+  const ch = chapterById(id);
+  state.chapter = id;
+  state.layer = ch.layer;
+  state.level = ch.level;
+  state.justiced = ch.justice;
+  $("stage").dataset.chapter = id;
+  const collapsed = id !== "time";
+  $("clockCard").classList.toggle("collapsed", collapsed);
+  $("clockFull").hidden = collapsed;
+  $("clockMini").hidden = !collapsed;
+  $("mapHalfB").hidden = !ch.justice;
+  $("tagA").hidden = !ch.justice;
+  $("tagB").hidden = !ch.justice;
+  document.querySelector(".maps")!.classList.toggle("justice", ch.justice);
+  renderChapterRail();
+  refresh();
+}
+
+// ---------------------------------------------------------------- layers & warming spine
+const LEGEND_SHORT: Record<LayerId, [string, string]> = {
+  cri: ["174", "1 ▲"], vulnerability: ["low", "high ▲"], heat: ["0%", "80%+"],
+  rain: ["−20%", "+20%"], sea: ["~20cm", "~90cm"], emissions: ["0", "50t ▲"],
+};
+function renderLayerRail() {
+  const wrap = $("layerRail");
   wrap.innerHTML = "";
   for (const l of LAYERS) {
     const b = document.createElement("button");
     b.className = "layer-tab";
-    b.textContent = l.name;
+    b.textContent = l.short;
+    b.title = l.name;
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(l.id === state.layer));
-    b.addEventListener("click", () => setLayer(l.id));
+    b.addEventListener("click", () => { state.layer = l.id; refresh(); });
     wrap.appendChild(b);
   }
-  const def = layerById(state.layer);
-  $("layerMeasures").textContent = def.measures;
-  $("legendMin").textContent = def.legendMin;
-  $("legendMax").textContent = def.legendMax;
-  ($("legendMid") as HTMLElement).textContent = def.legendMid ?? "";
+  const def = layerById(state.justiced ? harmLayer(state.layer) : state.layer);
+  const [mn, mx] = LEGEND_SHORT[def.id];
+  $("legendMin").textContent = mn!;
+  $("legendMax").textContent = mx!;
   ($("legendBar") as HTMLElement).style.background = cssGradient(def.ramp);
-  const al = document.getElementById("ambientLayer");
-  if (al) al.textContent = def.name;
+  ($("legendRow") as HTMLElement).style.opacity = state.justiced ? "0" : "1";
 }
 
 function renderLevelControls() {
@@ -189,7 +209,7 @@ function renderLevelControls() {
   for (const lv of WARMING_LEVELS) {
     const b = document.createElement("button");
     b.className = "seg" + (lv === state.level ? " active" : "");
-    b.textContent = lv === 1.2 ? "1.2 today" : lv === 2.7 ? "2.7 °C ★" : `${lv} °C`;
+    b.textContent = lv === 1.2 ? "today" : lv === 2.7 ? "2.7 ★" : `${lv}°`;
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", String(lv === state.level));
     b.addEventListener("click", () => setLevel(lv));
@@ -197,134 +217,103 @@ function renderLevelControls() {
   }
   ($("levelRange") as HTMLInputElement).value = String(WARMING_LEVELS.indexOf(state.level));
   $("levelLabel").textContent = `${state.level} °C`;
-  const cat = indicators.warmingOutlook2100;
-  $("levelNote").textContent =
-    state.level === 2.7
-      ? `${t().currentPolicies} — CAT Nov 2026: ${cat.currentPoliciesC} °C by 2100 (was ${cat.previousC} °C). ${cat.label}`
-      : state.level === 1.2
-        ? "Today’s human-induced warming ≈1.5 °C trajectory point; map shows present-day pattern baseline."
-        : `${state.level} °C warming level (IPCC-style, not a year)`;
+  // The dock number is the same warming spine, read off the active layer.
   const g = globalHeatShare(countries, state.level);
-  $("heatGlobal").textContent =
-    state.layer === "heat" || true
-      ? `Dangerous heat at ${state.level} °C: ≈${g.pct.toFixed(0)}% of people (~${g.peopleBn.toFixed(1)} bn)`
-      : "";
+  $("globalNum").textContent =
+    state.layer === "sea" ? `≈${Math.round(g.pct * 2.8)}cm by 2100`
+    : state.layer === "rain" ? `rain shifts`
+    : `≈${g.pct.toFixed(0)}% · ${g.peopleBn.toFixed(1)}bn in dangerous heat`;
+  $("globalNum").title = state.level === 2.7 ? `★ current policies — CAT Nov 2026: ${indicators.warmingOutlook2100.currentPoliciesC} °C by 2100` : "";
 }
 
+// ---------------------------------------------------------------- maps
 function canvasSize(canvas: HTMLCanvasElement) {
   const r = canvas.parentElement!.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
-  return { w: Math.max(320, r.width), h: Math.max(340, r.height || canvas.clientHeight || 460), dpr };
+  return { w: Math.max(300, r.width), h: Math.max(320, r.height || 460), dpr };
 }
-
-function drawMap() {
-  if (!dotMap) return;
-  const { w, h, dpr } = canvasSize($("dotCanvas") as HTMLCanvasElement);
-  dotMap.resizeAndDraw(
-    { layer: state.layer, level: state.level, night: state.night, selected: state.selected, hoverDot, breathe: 0 },
-    w, h, dpr
-  );
+function drawMap(map: DotMap | null, canvas: HTMLCanvasElement, layer: LayerId) {
+  if (!map) return;
+  const { w, h, dpr } = canvasSize(canvas);
+  map.resizeAndDraw({ layer, level: state.level, night: state.night, selected: state.selected, hoverDot, breathe: 0 }, w, h, dpr);
 }
-
-function setLayer(id: LayerId) {
-  state.layer = id;
-  renderLayerTabs();
-  drawMap();
-  if (state.ambient) drawAmbientMap(0);
+function drawMaps() {
+  drawMap(dotMap, $("dotCanvas") as HTMLCanvasElement, state.justiced ? harmLayer(state.layer) : state.layer);
+  if (state.justiced) drawMap(justiceMap, $("justiceCanvas") as HTMLCanvasElement, "emissions");
 }
-
 function setLevel(lv: WarmingLevel) {
   state.level = lv;
-  renderLevelControls();
-  drawMap();
-  if (state.ambient) drawAmbientMap(0);
-  if (state.selected >= 0) renderCard();
+  refresh();
 }
 
-// --------------------------------------------------------------- country card / compare
-function barRow(label: string, valueText: string, frac: number | null, colour: string): string {
-  if (frac == null) return `<div class="bar-row"><div class="bar-head"><span>${label}</span><span class="dim">No data</span></div></div>`;
-  return `<div class="bar-row"><div class="bar-head"><span>${label}</span><span class="mono">${valueText}</span></div>
-    <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.max(0, frac * 100)).toFixed(1)}%;background:${colour}"></div></div></div>`;
+// ---------------------------------------------------------------- country sheet (visuals, no bullet prose)
+function miniBar(label: string, valueText: string, frac: number | null, colour: string): string {
+  if (frac == null) return `<div class="mini-bar-row"><div class="mini-bar-head"><span>${label}</span><span>—</span></div></div>`;
+  return `<div class="mini-bar-row"><div class="mini-bar-head"><span>${label}</span><span class="mono">${valueText}</span></div>
+    <div class="mini-bar-track"><div class="mini-bar-fill" style="width:${Math.min(100, Math.max(0, frac * 100)).toFixed(1)}%;background:${colour}"></div></div></div>`;
 }
 
-function countryCardHTML(c: Country, idx: number): string {
+function renderSheet() {
+  const sheet = $("countrySheet");
+  const c = selectedCountry();
+  if (!c) { sheet.hidden = true; return; }
+  sheet.hidden = false;
+  const s = countryStory(c, state.level, indicators.worldEmissionsPerCapita);
   const world = indicators.worldEmissionsPerCapita;
-  const hazard = c.informHazardExposure ?? (c.ndgainExposure != null ? c.ndgainExposure * 10 : null);
-  const hazardLabel = c.informHazardExposure != null ? "Hazard & exposure (INFORM 0–10)" : "Exposure (ND-GAIN, rescaled 0–10)";
-  const emisFrac = c.emissionsPerCapita != null && world ? Math.min(1, c.emissionsPerCapita / (world * 4)) : null;
-  const emisText =
-    c.emissionsPerCapita != null
-      ? `${c.emissionsPerCapita.toFixed(1)} t/person (${c.emissionsYear ?? ""})${world ? ` vs world ≈${world.toFixed(1)}` : ""}`
-      : "No data";
-  const facts: string[] = [];
-  if (c.criRank1996_2025 != null)
-    facts.push(`<li><strong>Past losses (looking back):</strong> CRI 2027 rank ${c.criRank1996_2025} of ~174 (1996–2025)${c.criRank2025 != null ? ` · rank ${c.criRank2025} in 2025 alone` : ""}. <span class="dim">${c.criEdition ?? ""}</span></li>`);
-  if (c.ndgainScore != null)
-    facts.push(`<li><strong>ND-GAIN readiness/vulnerability:</strong> score ${c.ndgainScore.toFixed(1)} (rank ${c.ndgainRank} of ~185, ${c.ndgainYear ?? ""}) — higher score = better adapted.</li>`);
-  if (c.informHazardExposure != null)
-    facts.push(`<li><strong>INFORM:</strong> hazard &amp; exposure ${c.informHazardExposure.toFixed(1)} / 10${c.note ? ` <span class="dim">(${c.note})</span>` : ""}</li>`);
-  facts.push(`<li><strong>At ${state.level} °C (pattern model):</strong> dangerous heat ≈${c.heatShareByLevel[String(state.level)]}% of people · rainfall ${c.rainChangeByLevel[String(state.level)]}% · sea-level rise ≈${c.seaLevelCmByLevel[String(state.level)]} cm by 2100.</li>`);
-  if (c.population) facts.push(`<li><strong>Population:</strong> ${(c.population / 1e6).toFixed(1)} million.</li>`);
-  const chips = [sourceChipEl("cri", "CRI 2027"), sourceChipEl("ndgain", "ND-GAIN"), sourceChipEl("emissionsPerCapita", "Emissions/person"), sourceChipEl("dangerousHeat", "Dangerous heat (pattern)"), sourceChipEl("inform", "INFORM")]
-    .map((n) => n.outerHTML)
-    .join(" ");
-  return `<h3 style="margin-top:0.2rem">${c.name} <span class="dim">(${c.iso3})</span></h3>
-    ${barRow(hazardLabel, hazard != null ? hazard.toFixed(1) : "No data", hazard != null ? hazard / 10 : null, "#dd513a")}
-    ${barRow("Vulnerability (ND-GAIN)", c.ndgainVulnerability != null ? c.ndgainVulnerability.toFixed(2) : "No data", c.ndgainVulnerability ?? null, "#932667")}
-    ${barRow("Sensitivity (ND-GAIN)", c.ndgainSensitivity != null ? c.ndgainSensitivity.toFixed(2) : "No data", c.ndgainSensitivity ?? null, "#bb3754")}
-    ${barRow("Readiness (ND-GAIN)", c.ndgainReadiness != null ? c.ndgainReadiness.toFixed(2) : "No data", c.ndgainReadiness ?? null, "#43a2ca")}
-    ${barRow("Emissions per person (justice check)", emisText, emisFrac, "#0868ac")}
-    <ul class="card-facts">${facts.join("")}</ul>
-    <div class="chip-list">${chips}</div>
-    <p class="dim small">Same scales on both sides in compare mode — always. Harm hue ≠ emissions hue, by design.</p>`;
+  const emisFrac = s.emissionsT != null && world ? Math.min(1, s.emissionsT / (world * 4)) : null;
+  const counterpart = justiceCounterpart(c, countries);
+  const cpBtn = counterpart
+    ? `<button class="counterpart-btn" id="cpBtn" title="Justice contrast">⚖ ${counterpart.name} · ${counterpart.emissionsPerCapita != null ? `${counterpart.emissionsPerCapita.toFixed(1)} t/person` : counterpart.criRank1996_2025 != null ? `CRI #${counterpart.criRank1996_2025}` : ""} →</button>`
+    : "";
+  $("sheetBody").innerHTML = `
+    <div class="sheet-head">
+      <h2 class="sheet-name">${c.name} <span class="dim mono" style="font-size:0.8rem">${c.iso3}</span></h2>
+      <span>${sourceChip("cri")} <button class="icon-btn" id="sheetClose" aria-label="Close">×</button></span>
+    </div>
+    <div class="sheet-grid">
+      <div><div class="stat-big mono">${s.heatPct != null ? `≈${Math.round(s.heatPct)}%` : "—"}</div>
+        <div class="stat-lab">dangerous heat · ${state.level} °C</div>
+        <div class="stat-lab" style="text-transform:none;letter-spacing:0">🌧 ${s.rainPct != null ? `${s.rainPct}%` : "—"} · ≈${s.seaCm != null ? `${Math.round(s.seaCm)}cm` : "—"} sea</div></div>
+      <div class="vs-bars">
+        ${miniBar("CO₂/person", s.emissionsT != null ? `${s.emissionsT.toFixed(1)} t` : "—", emisFrac, "#43a2ca")}
+        ${miniBar("World", world ? `≈${world.toFixed(1)} t` : "—", world ? 0.25 : null, "#7bccc4")}
+        ${miniBar("Vulnerability", s.vulnerability != null ? s.vulnerability.toFixed(2) : "—", s.vulnerability, "#bb3754")}
+      </div>
+      <div><div class="stat-big mono">${s.criRank != null ? `#${s.criRank}` : "—"}</div>
+        <div class="stat-lab">past losses · CRI 2027 / ~174</div>
+        ${miniBar("Readiness", s.readiness != null ? s.readiness.toFixed(2) : "—", s.readiness, "#43a2ca")}</div>
+    </div>
+    ${cpBtn}
+    <div class="sheet-foot">${sourceChip("ndgain", "ⓘ ND-GAIN")} ${sourceChip("emissionsPerCapita", "ⓘ CO₂/person")} ${sourceChip("dangerousHeat", "ⓘ heat⁺")}</div>`;
+  $("sheetClose").addEventListener("click", () => selectCountry(-1));
+  const cp = document.getElementById("cpBtn");
+  cp?.addEventListener("click", () => {
+    const idx = countries.findIndex((x) => x.iso3 === counterpart!.iso3);
+    if (idx >= 0) selectCountry(idx);
+  });
 }
 
-function renderCard() {
-  const card = $("countryCard");
-  if (state.selected < 0) {
-    card.hidden = true;
-    $("layout").classList.remove("with-card");
-    return;
-  }
-  const c = countries[state.selected]!;
-  card.hidden = false;
-  $("layout").classList.add("with-card");
-  $("cardTitle").textContent = t().card;
-  $("cardBody").innerHTML = countryCardHTML(c, state.selected);
-  $("compareBlock").hidden = !state.compare;
-  if (state.compare && state.compareIdx >= 0) {
-    $("compareBody").innerHTML = countryCardHTML(countries[state.compareIdx]!, state.compareIdx);
-  }
-  requestAnimationFrame(drawMap);
-}
-
-function selectCountry(idx: number, announce = true) {
+function selectCountry(idx: number) {
   state.selected = idx;
-  renderCard();
-  drawMap();
-  if (announce && idx >= 0) {
+  if (idx >= 0 && state.chapter === "time") goChapter("where");
+  refresh();
+  if (idx >= 0) {
     const c = countries[idx]!;
     ($("srLive") as HTMLElement).textContent = `${c.name}: ${formatValue(state.layer, c, state.level)}`;
   }
 }
 
-// --------------------------------------------------------------- drawers
-function closeDrawers() {
-  for (const id of ["tableDrawer", "teachDrawer", "methodsDrawer"]) $(id).hidden = true;
-}
-
+// ---------------------------------------------------------------- drawers (moved off-stage: text lives here now)
+function closeDrawers() { for (const id of ["tableDrawer", "teachDrawer", "methodsDrawer"]) $(id).hidden = true; }
 function openDrawer(id: string) {
   closeDrawers();
   $(id).hidden = false;
   $(id).classList.toggle("wide", id === "tableDrawer");
-  const btn = $(id).querySelector<HTMLElement>("[data-close]");
-  btn?.focus();
+  $(id).querySelector<HTMLElement>("[data-close]")?.focus();
 }
 
 type SortKey = "name" | "value" | "cri" | "ndgain" | "emis" | "heat";
 let tableSort: { key: SortKey; dir: 1 | -1 } = { key: "value", dir: -1 };
-
 function layerValueForTable(c: Country): number | null {
   switch (state.layer) {
     case "cri": return c.criRank1996_2025 ?? null;
@@ -335,11 +324,9 @@ function layerValueForTable(c: Country): number | null {
     case "emissions": return c.emissionsPerCapita ?? null;
   }
 }
-
 function renderTable() {
   const filter = (($("tableFilter") as HTMLInputElement).value || "").toLowerCase();
-  const rows = countries
-    .map((c, i) => ({ c, i, v: layerValueForTable(c) }))
+  const rows = countries.map((c, i) => ({ c, i, v: layerValueForTable(c) }))
     .filter(({ c }) => !filter || c.name.toLowerCase().includes(filter) || c.iso3.toLowerCase().includes(filter));
   const keyVal = (r: (typeof rows)[number]): number | string => {
     switch (tableSort.key) {
@@ -353,22 +340,19 @@ function renderTable() {
   };
   rows.sort((a, b) => {
     const ka = keyVal(a), kb = keyVal(b);
-    const cmp = typeof ka === "string" ? ka.localeCompare(String(kb)) : (ka as number) - (kb as number);
-    return cmp * tableSort.dir;
+    return (typeof ka === "string" ? ka.localeCompare(String(kb)) : (ka as number) - (kb as number)) * tableSort.dir;
   });
   const def = layerById(state.layer);
   const th = (label: string, key: SortKey) =>
     `<th data-sort="${key}" tabindex="0" aria-sort="${tableSort.key === key ? (tableSort.dir === 1 ? "ascending" : "descending") : "none"}">${label}${tableSort.key === key ? (tableSort.dir === 1 ? " ▲" : " ▼") : ""}</th>`;
   $("dataTable").innerHTML =
-    `<thead><tr>${th("Country", "name")}${th(`${def.name} (${state.level} °C where relevant)`, "value")}${th("CRI rank 96–25", "cri")}${th("ND-GAIN score", "ndgain")}${th("CO₂/person", "emis")}${th(`Dangerous heat ${state.level}°C %`, "heat")}<th></th></tr></thead>` +
+    `<thead><tr>${th("Country", "name")}${th(`${def.name} (${state.level} °C)`, "value")}${th("CRI #", "cri")}${th("ND-GAIN", "ndgain")}${th("CO₂/person", "emis")}${th(`Heat ${state.level}°C %`, "heat")}<th></th></tr></thead>` +
     `<tbody>${rows.map(({ c, i, v }) => `<tr>
       <td>${c.name} <span class="dim">${c.iso3}</span></td>
-      <td class="mono">${v == null ? "No data" : state.layer === "cri" ? `rank ${v}` : state.layer === "emissions" ? v.toFixed(1) : state.layer === "vulnerability" ? v.toFixed(2) : v}</td>
-      <td class="mono">${c.criRank1996_2025 ?? "No data"}</td>
-      <td class="mono">${c.ndgainScore?.toFixed(1) ?? "No data"}</td>
-      <td class="mono">${c.emissionsPerCapita?.toFixed(1) ?? "No data"}</td>
-      <td class="mono">${c.heatShareByLevel[String(state.level)] ?? "No data"}</td>
-      <td><button class="chip-btn" data-view="${i}">Card</button></td></tr>`).join("")}</tbody>`;
+      <td class="mono">${v == null ? "No data" : state.layer === "cri" ? `#${v}` : state.layer === "emissions" ? v.toFixed(1) : state.layer === "vulnerability" ? v.toFixed(2) : v}</td>
+      <td class="mono">${c.criRank1996_2025 ?? "—"}</td><td class="mono">${c.ndgainScore?.toFixed(1) ?? "—"}</td>
+      <td class="mono">${c.emissionsPerCapita?.toFixed(1) ?? "—"}</td><td class="mono">${c.heatShareByLevel[String(state.level)] ?? "—"}</td>
+      <td><button class="chip-btn" data-view="${i}">→</button></td></tr>`).join("")}</tbody>`;
   $("dataTable").querySelectorAll<HTMLElement>("[data-sort]").forEach((el) => {
     const k = el.dataset.sort as SortKey;
     const act = () => {
@@ -385,14 +369,15 @@ function renderTable() {
 }
 
 function renderTeach() {
-  const def = layerById(state.layer);
+  const def = layerById(state.justiced ? harmLayer(state.layer) : state.layer);
   $("teachLayerName").textContent = def.name;
   $("teachBody").innerHTML = `<div class="teach-block">
     <h3>What it is</h3><p>${def.teach.what}</p>
     <h3>Why it matters</h3><p>${def.teach.why}</p>
     <h3>Classroom question</h3><p>${def.teach.question}</p>
     <h3>Caveat — read this one out loud</h3><p>${def.teach.caveat}</p>
-    <div class="chip-list">${sourceChip(def.sourceKey)}</div></div>`;
+    <p>${def.measures}</p>
+    <div>${sourceChip(def.sourceKey, "ⓘ source")}</div></div>`;
 }
 
 function renderMethods() {
@@ -400,50 +385,42 @@ function renderMethods() {
     `<tr><td>${d.dataset}</td><td class="${d.status === "live" ? "status-live" : "status-snapshot"}">${d.status}</td><td>${d.accessedAt}</td><td>${d.url ? `<a href="${d.url}" target="_blank" rel="noopener">source</a>` : "—"}${d.note ? `<br><span class="dim">${d.note}</span>` : ""}</td></tr>`
   ).join("");
   const checks = (manifest?.validation.retractionChecks ?? [])
-    .map((r) => `<li>${r.source}: DOI <code>${r.doi}</code> — ${r.checked ? "Crossref checked, not retracted" : "denylist-checked (Crossref unreachable at build)"}</li>`)
-    .join("");
+    .map((r) => `<li>${r.source}: DOI <code>${r.doi}</code> — ${r.checked ? "Crossref checked, not retracted" : "denylist-checked (Crossref unreachable at build)"}</li>`).join("");
   $("methodsBody").innerHTML = `
-    <p>Every number on screen carries a tappable source chip (dataset · version · date accessed · licence).
-   Headline values are pulled at build time by <code>pipeline/build_data.py</code> into versioned JSON with checksums — the app never hard-codes them.
-    Live feeds: NOAA Keeling, ND-GAIN, Germanwatch CRI 2027 annex, World Bank WDI, Natural Earth polygons.
-    Bullentin-style sources without stable machine feeds (Copernicus, IGCC/GCB, CAT) enter as a dated snapshot with provenance.</p>
-    <h3>Datasets in the current build (${manifest?.generatedAt ?? "—"})</h3>
+    <p>Every number carries a tappable ⓘ (dataset · version · accessed · licence). Values are pulled at build time by <code>pipeline/build_data.py</code> into versioned JSON — never hard-coded.</p>
+    <h3>Datasets (${manifest?.generatedAt ?? "—"})</h3>
     <div class="table-scroll"><table class="methods-table"><thead><tr><th>Dataset</th><th>Status</th><th>Accessed</th><th>Link / note</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <h3>Correctness rules enforced by the pipeline (build fails → last good data kept)</h3>
+    <h3>The ten rules (pipeline enforces; failure keeps last good data)</h3>
     <ol>
-      <li>Baseline printed on every temperature (both 1850–1900 and 1991–2020 where published).</li>
-      <li>Monthly, 12-month and human-induced warming are three distinct needles; daily values are preliminary ghosts.</li>
-      <li>Carbon budget is a range: likelihood 50/67/83% × source IGCC/GCB, CO₂ only.</li>
-      <li>Countdown recalculated from budget as-of date + current rate; stamped on screen.</li>
-      <li>Retraction check on every cited DOI (Crossref + denylist). <strong>Kotz et al. (Nature 2024, “19% income loss”) was retracted Dec 2025 and is never cited.</strong></li>
-      <li>Projections labelled ensemble-median style pattern model v1 until the CCKP CMIP6 grid join (roadmap step 4).</li>
+      <li>Baseline printed on every temperature (1850–1900, and 1991–2020 where published).</li>
+      <li>Monthly, 12-month and human-induced are distinct needles; daily is a preliminary ghost.</li>
+      <li>Budget is a range: likelihood 50/67/83% × source IGCC/GCB, CO₂ only.</li>
+      <li>Countdown recalculated from budget as-of + current rate, stamped on screen.</li>
+      <li>Retraction check on every DOI. <strong>Kotz et al. (Nature 2024) was retracted Dec 2025 — never cited.</strong></li>
+      <li>Projections labelled pattern model v1 until the CCKP CMIP6 grid join.</li>
       <li>Preliminary/projected values marked dotted or “projected”.</li>
       <li>Index edition stored with every value (CRI 2027 ≠ CRI 2026).</li>
-      <li>Missing countries render hollow “No data”, never zero.</li>
+      <li>Missing = hollow “No data”, never zero.</li>
       <li>Source chip on every headline number.</li>
     </ol>
-    <h3>Retraction checks this build</h3><ul>${checks || "<li>No DOI-bearing sources.</li>"}</ul>
+    <h3>Retraction checks</h3><ul>${checks || "<li>No DOI-bearing sources.</li>"}</ul>
     <h3>Pattern-model honesty</h3>
-    <p>Dangerous-heat, rainfall and sea-level layers are pattern model v1, calibrated to published anchors
-    (Lenton et al. 2023 global shares; IPCC AR6 assessed patterns). At build they reproduce ≈${globalHeatShare(countries, 2.7).pct.toFixed(0)}% of people
-    in dangerous heat at 2.7 °C (≈${globalHeatShare(countries, 2.7).peopleBn.toFixed(1)} bn; published ≈22% / 2 bn).
-    Country values are indicative until the gridded CCKP/figshare join lands. INFORM’s live file is bot-walled at build time, so only its published snapshot (Philippines hazard 8.3) is shown, flagged as such.</p>
-    <h3>Unmatched countries (logged, not dropped)</h3>
-    <p>${manifest?.unmatchedCountries.length ? manifest.unmatchedCountries.join("; ") : "None in this build."}</p>
+    <p>Heat/rain/sea layers are pattern model v1 calibrated to published anchors (Lenton et al. 2023; IPCC AR6), reproducing ≈${globalHeatShare(countries, 2.7).pct.toFixed(0)}% in dangerous heat at 2.7 °C (≈${globalHeatShare(countries, 2.7).peopleBn.toFixed(1)} bn; published ≈22% / 2 bn). INFORM live file is bot-walled at build; only its snapshot is shown, flagged.</p>
+    <h3>Unmatched countries</h3><p>${manifest?.unmatchedCountries.length ? manifest.unmatchedCountries.join("; ") : "None."}</p>
     <p class="dim small">Checksums: ${Object.entries(manifest?.files ?? {}).map(([k, v]) => `${k} ${v.sha256.slice(0, 12)}…`).join(" · ")}</p>`;
 }
 
-// --------------------------------------------------------------- ambient
+// ---------------------------------------------------------------- ambient (auto-playing story)
 function drawAmbientMap(phase: number) {
   const canvas = $("ambientCanvas") as HTMLCanvasElement;
   if (canvas.hidden || !ambientMap) return;
-  const { w, h, dpr } = canvasSize(canvas);
-  ambientMap.resizeAndDraw(
-    { layer: state.layer, level: state.level, night: false, selected: -1, hoverDot: -1, breathe: reducedMotion ? 0 : phase },
-    w, h, dpr
-  );
+  const r = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const layer = LAYERS[ambientLayerIdx % LAYERS.length]!.id;
+  ambientMap.resizeAndDraw({ layer, level: state.level, night: false, selected: -1, hoverDot: -1, breathe: reducedMotion ? 0 : phase }, Math.max(320, r.width), Math.max(320, r.height), dpr);
+  const cap = document.getElementById("ambientCaption");
+  if (cap) cap.textContent = layerById(layer).short;
 }
-
 function setAmbient(on: boolean) {
   state.ambient = on;
   $("ambient").hidden = !on;
@@ -452,22 +429,46 @@ function setAmbient(on: boolean) {
   cancelAnimationFrame(ambientRaf);
   if (on) {
     const start = performance.now();
-    const loop = (now: number) => {
-      drawAmbientMap(((now - start) / 9000) % 1);
-      if (state.ambient) ambientRaf = requestAnimationFrame(loop);
-    };
+    const loop = (now: number) => { drawAmbientMap(((now - start) / 9000) % 1); if (state.ambient) ambientRaf = requestAnimationFrame(loop); };
     ambientRaf = requestAnimationFrame(loop);
-    ambientTimer = window.setInterval(() => {
-      const idx = LAYERS.findIndex((l) => l.id === state.layer);
-      setLayer(LAYERS[(idx + 1) % LAYERS.length]!.id);
-    }, 30000);
+    ambientTimer = window.setInterval(() => { ambientLayerIdx++; }, 12000);
     tickClock();
-  } else {
-    drawMap();
-  }
+  } else drawMaps();
 }
 
-// --------------------------------------------------------------- init
+// ---------------------------------------------------------------- map pointer (shared by both justice canvases)
+function attachMap(canvas: HTMLCanvasElement, map: () => DotMap | null, layer: () => LayerId) {
+  const tip = $("tip") as HTMLElement;
+  const posOf = (e: PointerEvent | MouseEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  canvas.addEventListener("pointermove", (e) => {
+    const m = map(); if (!m) return;
+    const p = posOf(e);
+    const hit = m.hitTest(p.x, p.y);
+    if (hit !== hoverDot) { hoverDot = hit; drawMaps(); }
+    if (hit >= 0) {
+      const c = m.countryAt(hit);
+      tip.hidden = false;
+      tip.innerHTML = c
+        ? `<strong>${c.name} (${c.iso3})</strong>${formatValue(layer(), c, state.level)}${c.emissionsPerCapita != null && layer() !== "emissions" ? `<span class="t-sub">CO₂/person ${c.emissionsPerCapita.toFixed(1)} t</span>` : ""}`
+        : `<strong>${dots.iso[hit] ?? ""}</strong>No country data.`;
+      const stage = $("stage").getBoundingClientRect();
+      tip.style.left = Math.min(stage.width - 250, Math.max(6, e.clientX - stage.left + 14)) + "px";
+      tip.style.top = Math.max(6, e.clientY - stage.top - 10) + "px";
+    } else tip.hidden = true;
+  });
+  canvas.addEventListener("pointerleave", () => { tip.hidden = true; if (hoverDot !== -1) { hoverDot = -1; drawMaps(); } });
+  canvas.addEventListener("click", (e) => {
+    const m = map(); if (!m) return;
+    const p = posOf(e as PointerEvent);
+    const hit = m.hitTest(p.x, p.y);
+    if (hit >= 0) { const ci = dots.c[hit]!; if (ci >= 0) selectCountry(ci); }
+  });
+}
+
+// ---------------------------------------------------------------- init
 async function loadJSON<T>(url: string): Promise<T> {
   const r = await fetch(url);
   if (!r.ok) throw new Error(url + " " + r.status);
@@ -484,15 +485,11 @@ async function init() {
   $("mapLoading").hidden = true;
 
   dotMap = new DotMap($("dotCanvas") as HTMLCanvasElement, dots, countries);
+  justiceMap = new DotMap($("justiceCanvas") as HTMLCanvasElement, dots, countries);
   ambientMap = new DotMap($("ambientCanvas") as HTMLCanvasElement, dots, countries);
 
-  // datalists
-  const list = $("countryList") as HTMLDataListElement;
-  list.innerHTML = countries.map((c) => `<option value="${c.name.replace(/"/g, "&quot;")}" label="${c.iso3}">`).join("");
-  const cmpSel = $("compareSelect") as HTMLSelectElement;
-  cmpSel.innerHTML = countries.map((c, i) => `<option value="${i}">${c.name} (${c.iso3})</option>`).join("");
+  $("countryList").innerHTML = countries.map((c) => `<option value="${c.name.replace(/"/g, "&quot;")}" label="${c.iso3}">`).join("");
 
-  // segmented controls
   $("likelihoodSeg").querySelectorAll<HTMLButtonElement>(".seg").forEach((b) =>
     b.addEventListener("click", () => {
       state.likelihood = b.dataset.like as State["likelihood"];
@@ -500,138 +497,77 @@ async function init() {
         x.classList.toggle("active", x === b);
         x.setAttribute("aria-checked", String(x === b));
       });
-      tickClock();
+      refresh();
     })
   );
+
   ($("levelRange") as HTMLInputElement).addEventListener("input", (e) => {
-    const idx = Number((e.target as HTMLInputElement).value);
-    setLevel(WARMING_LEVELS[idx]!);
+    setLevel(WARMING_LEVELS[Number((e.target as HTMLInputElement).value)]!);
   });
 
-  // header buttons
-  $("nightToggle").addEventListener("click", (e) => {
+  $("nightBtn").addEventListener("click", (e) => {
     state.night = !state.night;
     (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(state.night));
-    drawMap();
-  });
-  $("compareToggle").addEventListener("click", (e) => {
-    state.compare = !state.compare;
-    (e.currentTarget as HTMLElement).setAttribute("aria-pressed", String(state.compare));
-    if (state.compare && state.compareIdx < 0 && state.selected >= 0) {
-      state.compareIdx = countries.findIndex((c) => c.iso3 === "NGA");
-    }
-    if (state.compare) renderCard();
-    else $("compareBody").innerHTML = "";
-  });
-  cmpSel.addEventListener("change", () => {
-    state.compareIdx = Number(cmpSel.value);
-    renderCard();
+    drawMaps();
   });
   $("tableBtn").addEventListener("click", () => { renderTable(); openDrawer("tableDrawer"); });
-  const teach = () => { renderTeach(); openDrawer("teachDrawer"); };
-  $("teachBtn").addEventListener("click", teach);
-  $("teachBtn2").addEventListener("click", teach);
+  $("teachBtn").addEventListener("click", () => { renderTeach(); openDrawer("teachDrawer"); });
   $("methodsBtn").addEventListener("click", () => { renderMethods(); openDrawer("methodsDrawer"); });
   $("ambientBtn").addEventListener("click", () => setAmbient(true));
   $("ambientExit").addEventListener("click", () => setAmbient(false));
   document.querySelectorAll<HTMLElement>("[data-close]").forEach((b) => b.addEventListener("click", closeDrawers));
   $("tableFilter").addEventListener("input", renderTable);
-  $("cardClose").addEventListener("click", () => selectCountry(-1));
-  ($("langSelect") as HTMLSelectElement).addEventListener("change", (e) => {
-    state.lang = (e.target as HTMLSelectElement).value as Lang;
-    applyI18n();
-    renderMeter();
-    renderLevelControls();
-    renderCard();
-    if (!$("tableDrawer").hidden) renderTable();
-    drawMap();
+  $("clockMini").addEventListener("click", () => goChapter("time"));
+
+  $("chartsBtn").addEventListener("click", (e) => {
+    const panel = $("chartsPanel");
+    panel.hidden = !panel.hidden;
+    (e.currentTarget as HTMLElement).setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden && !chartsDrawn) {
+      drawKeeling($("keelingCanvas") as HTMLCanvasElement, indicators);
+      drawStripes($("stripesCanvas") as HTMLCanvasElement, indicators);
+      $("chartsNote").textContent = `CO₂ ${indicators.co2LatestPpm.value.toFixed(0)} ppm vs 280 pre-industrial · stripes vs ${indicators.warmingStripes.baseline} (${indicators.warmingStripes.status})`;
+      chartsDrawn = true;
+    }
   });
 
-  // search
+  ($("langSelect") as HTMLSelectElement).addEventListener("change", (e) => {
+    state.lang = (e.target as HTMLSelectElement).value as Lang;
+    document.documentElement.lang = state.lang;
+    renderChapterRail();
+    refresh();
+    if (!$("tableDrawer").hidden) renderTable();
+  });
+
   const search = $("countrySearch") as HTMLInputElement;
   search.addEventListener("change", () => {
     const q = search.value.trim().toLowerCase();
     const idx = countries.findIndex((c) => c.name.toLowerCase() === q || c.iso3.toLowerCase() === q);
-    if (idx >= 0) selectCountry(idx);
+    if (idx >= 0) { if (state.chapter === "time") goChapter("who"); selectCountry(idx); }
   });
 
-  // keyboard: Escape closes drawers/ambient
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (state.ambient) setAmbient(false);
-      else closeDrawers();
-    }
+    if (e.key === "Escape") { if (state.ambient) setAmbient(false); else closeDrawers(); }
+    if ((e.target as HTMLElement).tagName === "INPUT" || (e.target as HTMLElement).tagName === "SELECT") return;
+    const idx = CHAPTERS.findIndex((c) => c.id === state.chapter);
+    if (e.key === "ArrowRight") goChapter(CHAPTERS[Math.min(CHAPTERS.length - 1, idx + 1)]!.id);
+    if (e.key === "ArrowLeft") goChapter(CHAPTERS[Math.max(0, idx - 1)]!.id);
   });
 
-  // map pointer
-  const canvas = $("dotCanvas") as HTMLCanvasElement;
-  const tip = $("tip") as HTMLElement;
-  const posOf = (e: PointerEvent | MouseEvent) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top, cx: e.clientX, cy: e.clientY, rect: r };
-  };
-  canvas.addEventListener("pointermove", (e) => {
-    if (!dotMap) return;
-    const p = posOf(e);
-    const hit = dotMap.hitTest(p.x, p.y);
-    if (hit !== hoverDot) {
-      hoverDot = hit;
-      drawMap();
-    }
-    if (hit >= 0) {
-      const c = dotMap.countryAt(hit);
-      const iso = dots.iso[hit];
-      const name = c?.name ?? iso ?? "Unknown";
-      tip.hidden = false;
-      tip.innerHTML = c
-        ? `<strong>${name} (${c.iso3})</strong>${formatValue(state.layer, c, state.level)}`
-        : `<strong>${name}</strong>No country data for this cell.`;
-      const wrap = $("mapWrap").getBoundingClientRect();
-      tip.style.left = Math.min(wrap.width - 285, Math.max(6, p.x + 14)) + "px";
-      tip.style.top = Math.max(6, p.y - 10) + "px";
-    } else {
-      tip.hidden = true;
-    }
-  });
-  canvas.addEventListener("pointerleave", () => {
-    tip.hidden = true;
-    if (hoverDot !== -1) { hoverDot = -1; drawMap(); }
-  });
-  canvas.addEventListener("click", (e) => {
-    if (!dotMap) return;
-    const p = posOf(e as PointerEvent);
-    const hit = dotMap.hitTest(p.x, p.y);
-    if (hit >= 0) {
-      const ci = dots.c[hit]!;
-      if (ci >= 0) {
-        if (state.compare && state.selected >= 0 && ci !== state.selected) {
-          state.compareIdx = ci;
-          cmpSel.value = String(ci);
-        }
-        selectCountry(ci);
-      }
-    }
-  });
+  attachMap($("dotCanvas") as HTMLCanvasElement, () => dotMap, () => (state.justiced ? harmLayer(state.layer) : state.layer));
+  attachMap($("justiceCanvas") as HTMLCanvasElement, () => justiceMap, () => "emissions");
 
-  window.addEventListener("resize", () => { drawMap(); if (state.ambient) drawAmbientMap(0); });
+  window.addEventListener("resize", () => { drawMaps(); if (state.ambient) drawAmbientMap(0); });
 
-  // render everything
-  applyI18n();
   renderBudgetControls();
-  renderMeter();
-  renderGauges();
-  renderLayerTabs();
-  renderLevelControls();
-  drawKeeling($("keelingCanvas") as HTMLCanvasElement, indicators);
-  drawStripes($("stripesCanvas") as HTMLCanvasElement, indicators);
-  tickClock();
+  renderChapterRail();
+  goChapter("time");
   setInterval(tickClock, 1000);
-  drawMap();
   $("footerData").textContent =
-    `Data build ${indicators.pipelineAccessedAt} · indicators as of ${indicators.asOf} · ${countries.length} countries · ${dots.count.toLocaleString("en-GB")} land dots`;
+    `${indicators.pipelineAccessedAt} · ${countries.length} countries · ${dots.count.toLocaleString("en-GB")} dots`;
 }
 
 init().catch((err) => {
   console.error(err);
-  $("mapLoading").textContent = "Could not load data files (data/*.json). Run the pipeline: python3 pipeline/build_data.py";
+  $("mapLoading").textContent = "Could not load data/*.json — run pipeline/build_data.py";
 });

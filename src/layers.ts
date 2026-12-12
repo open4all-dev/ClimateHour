@@ -8,6 +8,8 @@ export type WarmingLevel = (typeof WARMING_LEVELS)[number];
 export interface LayerDef {
   id: LayerId;
   name: string;
+  /** One-word rail label (story UI — text diet). */
+  short: string;
   measures: string;
   legendMin: string;
   legendMax: string;
@@ -24,6 +26,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "cri",
     name: "Past losses",
+    short: "Past",
     measures: "What has happened: deaths, people affected & economic loss from extreme weather, 1996–2025 (CRI 2027). Rank 1 = most affected.",
     legendMin: "Rank ~174 (least affected)",
     legendMax: "Rank 1 (most affected)",
@@ -41,6 +44,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "vulnerability",
     name: "Vulnerability & readiness",
+    short: "Risk",
     measures: "ND-GAIN vulnerability now (higher = more vulnerable): exposure + sensitivity − adaptive capacity across water, food, health, ecosystems, habitat, infrastructure.",
     legendMin: "Lower vulnerability",
     legendMax: "Higher vulnerability",
@@ -58,6 +62,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "heat",
     name: "Dangerous heat",
+    short: "Heat",
     measures: "Share of people living where mean annual temperature reaches 29 °C+, by warming level (Lenton et al. 2023 pattern).",
     legendMin: "0% exposed",
     legendMax: "80%+ exposed",
@@ -75,6 +80,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "rain",
     name: "Rainfall change",
+    short: "Rain",
     measures: "Projected rainfall change (%) vs today at each warming level. Blue = wetter, orange = drier. CMIP6 assessed pattern.",
     legendMin: "Drier −20%",
     legendMid: "No change",
@@ -93,6 +99,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "sea",
     name: "Sea level",
+    short: "Sea",
     measures: "Illustrative global-mean sea-level rise by 2100 (cm) at each warming level; higher warming = more rise, with modest regional variation.",
     legendMin: "~20 cm (1.2 °C)",
     legendMax: "~90 cm (3 °C, low-lying islands)",
@@ -110,6 +117,7 @@ export const LAYERS: LayerDef[] = [
   {
     id: "emissions",
     name: "Emissions per person",
+    short: "CO₂",
     measures: "CO₂ per person (excl. land use, World Bank WDI). Pair this with any harm layer to see the justice gap.",
     legendMin: "Low per person",
     legendMax: "High per person (~50 t)",

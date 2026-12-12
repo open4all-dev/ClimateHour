@@ -1,8 +1,25 @@
 # Climate Hour
 
 A clock for the climate, built to the specification in
-[`Climate Hour-Research and Build Brief.md`](Climate%20Hour-Research%20and%20Build%20Brief.md):
-a dot-matrix Earth (inspired by TerraHour) that answers three questions in order —
+[`Climate Hour-Research and Build Brief.md`](Climate%20Hour-Research%20And%20Build%20Brief.md).
+v2 is a **story pivot**, not a reskin: the v1 dashboard (three independent
+panels) is gone. One dot-matrix stage carries a four-beat story, and every
+number on it derives from a single shared thread (`src/story.ts`):
+
+1. **Time** — the carbon clock (likelihood × source), years left, exhaustion year.
+2. **Where** — the map by warming level (the spine slider drives meter, maps,
+   dock number, and caption together).
+3. **Who** — tap a country: a visual sheet (heat %, CO₂/person vs world, CRI #,
+   readiness bar) plus a ⚖ justice counterpart button.
+4. **Justice** — twin maps side by side, same warming level: HURT | EMITTED.
+
+Text on the main stage is cut ~75% (235 → 66 words in the HTML; one dynamic
+caption line instead of paragraphs). Nothing honest was deleted — baselines,
+source chips (ⓘ), no-data gaps, and the ten correctness rules live in the
+compact meter, icon-only chips, and the Teach / Methods / Table drawers
+(one icon-tap away, off-stage). Keyboard ←/→ walks the chapters.
+
+Answers, in order —
 
 1. **How much time is left?** Remaining carbon budget counting down live (~1,370 tCO₂/s),
    with likelihood (50/67/83%) and source (IGCC/GCB) switches, a three-needle warming
@@ -14,11 +31,10 @@ a dot-matrix Earth (inspired by TerraHour) that answers three questions in order
    *warming level*, not year), and Emissions per person for the justice view. The
    slider snaps to 1.2 / 1.5 / 2.0 / 2.7 (current policies, CAT) / 3.0 °C. Missing
    countries render hollow “No data”, never zero.
-3. **Why there, and what changes it?** Country card with hazard / vulnerability /
-   sensitivity / readiness bars, CRI ranks with edition, emissions per person vs the
-   world average, plus compare mode (same scales, always), a sortable table view,
-   per-layer Teach drawers, an in-app Methods & sources drawer, and a full-screen
-   Ambient mode that advances layers every 30 s.
+3. **Why there, and what changes it?** Country sheet with vulnerability / readiness
+   bars, CRI rank, emissions per person vs the world average, and a justice
+   counterpart — plus a sortable table view, per-layer Teach drawers, an
+   in-app Methods & sources drawer, and a full-screen Ambient mode.
 
 Static, offline-friendly, no accounts, no runtime dependencies (Vite + TypeScript only).
 
@@ -53,7 +69,8 @@ python3 -m venv .venv && .venv/bin/pip install -r pipeline/requirements.txt
 | App: layers, pattern-model mirrors, teach content | `src/layers.ts` |
 | App: Mollweide dot map, night-shading easter egg | `src/map.ts` |
 | App: Keeling curve & warming stripes | `src/charts.ts` |
-| App: UI wiring (card, compare, table, ambient…) | `src/main.ts`, `index.html`, `src/style.css` |
+| App: UI wiring (one stage, chapters, sheet, drawers, ambient) | `src/main.ts`, `index.html`, `src/style.css` |
+| App: story thread (chapters, dynamic caption, country story, justice pair) | `src/story.ts` (+ `src/story.test.ts`) |
 | App: i18n dictionaries (en/es/fr, keyed from day one) | `src/i18n.ts` |
 | Methods & honesty notes | `docs/METHODS.md` (also in-app, “Methods & sources”) |
 

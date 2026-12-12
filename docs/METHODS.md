@@ -86,6 +86,27 @@ the next pipeline iteration; the UI labels are written so the swap changes the
 - Human-induced warming (1.46 °C) is the IGCC 2025 indicator value as briefed
   (“1.5 °C on current trends around 2030”); treat the second decimal as indicative.
 
+## v2 redesign — interconnectedness & the text diet
+
+v1 was functionally complete but read as three independent panels (clock /
+map / card) that never referenced each other's state. v2's thesis: **one
+thread, one stage**. `src/story.ts` is the pure core — chapters
+(Time/Where/Who/Justice), the dynamic one-line `caption()` generated from
+live likelihood/level/country, `countryStory()` (the sheet's numbers at the
+current warming level), and `justiceCounterpart()` (low emitter → top
+emitter; top emitter → most-harmed). `main.ts` funnels every change through
+one `refresh()`, so scrubbing the warming slider simultaneously moves the
+meter interpretation, both maps, the dock's global-heat number, the country
+sheet, and the caption. Likelihood likewise rewrites clock, exhaustion year,
+and caption together.
+
+Text reduction (~75% on stage) moved prose, it did not remove safeguards:
+baselines stay printed (compact meter), every headline number keeps its ⓘ
+source chip, missing data stays hollow, pattern-model labelling stays on the
+heat tooltip/sheet, and the full Teach/Methods/Table text lives in drawers.
+If a v3 is scoped, scope it against `story.ts` — new beats are new
+`Chapter` entries + a `caption()` case, not new panels.
+
 ## Accessibility & classrooms
 
 Sortable table view for every layer (screen readers, teachers), reduced-motion
